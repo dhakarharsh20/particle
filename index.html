@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Gesture Reactive 3D Particle System</title>
+  <style>
+    :root {
+      --bg-color: #050505;
+      --panel-bg: rgba(20, 20, 30, 0.6);
+      --border-color: rgba(255, 255, 255, 0.1);
+      --text-color: #f0f0f0;
+      --accent: #00e5ff;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: var(--bg-color);
+      font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      color: var(--text-color);
+    }
+
+    #canvas-container {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    /* Glassmorphism UI */
+    #ui-panel {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      width: 300px;
+      padding: 20px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      z-index: 10;
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-align: center;
+      color: var(--accent);
+      text-transform: uppercase;
+      text-shadow: 0 0 10px rgba(0, 229, 255, 0.5);
+    }
+
+    .section-title {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      opacity: 0.7;
+      margin-top: 10px;
+      margin-bottom: 5px;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    button {
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-color);
+      color: var(--text-color);
+      padding: 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      font-size: 0.9rem;
+      font-weight: 500;
+    }
+
+    button:hover, button.active {
+      background: rgba(0, 229, 255, 0.2);
+      border-color: var(--accent);
+      box-shadow: 0 0 15px rgba(0, 229, 255, 0.3);
+    }
+
+    .color-picker-wrapper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 10px 15px;
+      border-radius: 8px;
+      border: 1px solid var(--border-color);
+    }
+
+    input[type="color"] {
+      -webkit-appearance: none;
+      border: none;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      cursor: pointer;
+      padding: 0;
+      background: none;
+    }
+
+    input[type="color"]::-webkit-color-swatch-wrapper {
+      padding: 0;
+    }
+
+    input[type="color"]::-webkit-color-swatch {
+      border: 2px solid var(--border-color);
+      border-radius: 50%;
+    }
+
+    #status {
+      font-size: 0.8rem;
+      text-align: center;
+      margin-top: 10px;
+      padding: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 6px;
+      color: #999;
+      transition: color 0.3s;
+    }
+  </style>
+
+  <!-- MediaPipe Hands -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+  <div id="ui-panel">
+    <h1>Particle Space</h1>
+    
+    <div>
+      <div class="section-title">Shapes</div>
+      <div class="btn-grid">
+        <button class="shape-btn" data-shape="hearts">Hearts</button>
+        <button class="shape-btn" data-shape="flowers">Flowers</button>
+        <button class="shape-btn" data-shape="saturn">Saturn</button>
+        <button class="shape-btn" data-shape="buddha">Buddha</button>
+        <button class="shape-btn" data-shape="fireworks">Fireworks</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Aesthetics</div>
+      <div class="color-picker-wrapper">
+        <span>Particle Color</span>
+        <input type="color" id="colorPicker" value="#00e5ff">
+      </div>
+    </div>
+
+    <div id="status">Initializing WebCam & AI...</div>
+  </div>
+
+  <div id="canvas-container"></div>
+  <video class="input_video" style="display:none;"></video>
+
+  <!-- Application Logic -->
+  <script type="module">
+    import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+    import { OrbitControls } from 'https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/OrbitControls.js';
+
+    // --- 1. SETTINGS & STATE ---
+    const CONFIG = {
+      particleCount: 12000,
+      baseColor: '#00e5ff',
+      lerpFactor: 0.04,        // Speed of particles moving to new template position
+      scaleLerpFactor: 0.1,    // Speed of scaling from hand gestures
+      defaultScale: 1.0,
+      activeShape: 'saturn'
+    };
+
+    let targetPositions = new Float32Array(CONFIG.particleCount * 3);
+    let targetScale = CONFIG.defaultScale;
+    let fallbackScaleTimer = 0; // Timer to return to normal if hands lost
+
+    // --- 2. THREE.JS SETUP ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 2, 12);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.0;
+
+    // --- 3. PARTICLE SYSTEM ---
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(CONFIG.particleCount * 3);
+    const sizes = new Float32Array(CONFIG.particleCount);
+
+    // Initialize with random positions
+    for (let i = 0; i < CONFIG.particleCount; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 20;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 20;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 20;
+      sizes[i] = Math.random();
+    }
+
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+
+    // Custom Shader Material for better looking particles with bloom-like softness
+    const vertexShader = `
+      attribute float aSize;
+      uniform float uTime;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = (10.0 * aSize) * (10.0 / -mvPosition.z);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+
+    const fragmentShader = `
+      uniform vec3 uColor;
+      void main() {
+        // Soft circle
+        float dist = distance(gl_PointCoord, vec2(0.5));
+        if (dist > 0.5) discard;
+        float alpha = smoothstep(0.5, 0.1, dist);
+        gl_FragColor = vec4(uColor, alpha * 0.8);
+      }
+    `;
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(CONFIG.baseColor) },
+        uTime: { value: 0 }
+      },
+      vertexShader,
+      fragmentShader,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    const particleSystem = new THREE.Points(geometry, material);
+    scene.add(particleSystem);
+
+    // --- 4. SHAPE GENERATORS ---
+    const shapes = {
+      hearts: (i, n) => {
+        const t = Math.random() * Math.PI * 2;
+        const r = Math.pow(Math.random(), 0.5) * 0.8 + 0.2; // Volume fill
+        const x = 16 * Math.pow(Math.sin(t), 3);
+        const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+        const z = (Math.random() - 0.5) * 6;
+        return [x * r * 0.25, y * r * 0.25 + 2, z * 0.25]; // Offset y slightly
+      },
+      flowers: (i, n) => {
+        const theta = Math.random() * Math.PI * 2;
+        const k = 5; // 5 petals
+        const r = Math.cos(k * theta) * (Math.pow(Math.random(), 0.5));
+        const radius = r * 5;
+        const x = radius * Math.cos(theta);
+        const y = radius * Math.sin(theta);
+        const z = (Math.random() - 0.5) * 1.0;
+        return [x, y, z];
+      },
+      saturn: (i, n) => {
+        if (Math.random() < 0.4) {
+          // Central sphere
+          const u = Math.random();
+          const v = Math.random();
+          const theta = u * 2.0 * Math.PI;
+          const phi = Math.acos(2.0 * v - 1.0);
+          const r = 2.5 * Math.cbrt(Math.random());
+          const sinPhi = Math.sin(phi);
+          return [r * sinPhi * Math.cos(theta), r * sinPhi * Math.sin(theta), r * Math.cos(phi)];
+        } else {
+          // Rings
+          const theta = Math.random() * Math.PI * 2;
+          const r = 3.5 + Math.random() * 2.5;
+          return [r * Math.cos(theta), (Math.random() - 0.5) * 0.3, r * Math.sin(theta)];
+        }
+      },
+      buddha: (i, n) => {
+        // Approximate Silhouette via probabilistic placement
+        const r = Math.random();
+        if (r < 0.15) { 
+          // Head
+          const t = Math.random() * Math.PI * 2, p = Math.acos(2*Math.random()-1);
+          const rad = 0.9 * Math.cbrt(Math.random());
+          return [rad * Math.sin(p)*Math.cos(t), 3.0 + rad * Math.cos(p), rad * Math.sin(p)*Math.sin(t)];
+        } else if (r < 0.55) { 
+          // Torso
+          const t = Math.random() * Math.PI * 2, p = Math.acos(2*Math.random()-1);
+          const s = Math.cbrt(Math.random());
+          return [1.8 * s * Math.sin(p)*Math.cos(t), 1.0 + 2.0 * s * Math.cos(p), 1.2 * s * Math.sin(p)*Math.sin(t)];
+        } else { 
+          // Base/Crossed Legs
+          const t = Math.random() * Math.PI * 2, p = Math.acos(2*Math.random()-1);
+          const s = Math.cbrt(Math.random());
+          return [3.5 * s * Math.sin(p)*Math.cos(t), -1.0 + 1.2 * s * Math.cos(p), 2.0 * s * Math.sin(p)*Math.sin(t)];
+        }
+      },
+      fireworks: (i, n) => {
+        // Spherical burst concentrated near shell
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * 2.0 * Math.PI;
+        const phi = Math.acos(2.0 * v - 1.0);
+        // Distribution biased heavily towards the outer radius
+        const r = 5.0 + (Math.pow(Math.random(), 3) * 2.0) - (Math.pow(Math.random(), 3) * 2.0); 
+        const sinPhi = Math.sin(phi);
+        return [r * sinPhi * Math.cos(theta), r * sinPhi * Math.sin(theta), r * Math.cos(phi)];
+      }
+    };
+
+    function updateShape(shapeName) {
+      if (!shapes[shapeName]) return;
+      CONFIG.activeShape = shapeName;
+      
+      const generator = shapes[shapeName];
+      for (let i = 0; i < CONFIG.particleCount; i++) {
+        const [x, y, z] = generator(i, CONFIG.particleCount);
+        targetPositions[i * 3] = x;
+        targetPositions[i * 3 + 1] = y;
+        targetPositions[i * 3 + 2] = z;
+      }
+
+      // Update UI
+      document.querySelectorAll('.shape-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.shape === shapeName);
+      });
+    }
+
+    // Init default shape
+    updateShape(CONFIG.activeShape);
+
+    // --- 5. UI EVENT LISTENERS ---
+    document.querySelectorAll('.shape-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        updateShape(e.target.dataset.shape);
+      });
+    });
+
+    const colorPicker = document.getElementById('colorPicker');
+    colorPicker.addEventListener('input', (e) => {
+      material.uniforms.uColor.value.set(e.target.value);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // --- 6. HAND TRACKING AI (MediaPipe) ---
+    const videoElement = document.querySelector('.input_video');
+    const statusEl = document.getElementById('status');
+
+    function calculateTension(landmarks) {
+      // Landmarks: 0=Wrist, 9=Middle Finger MCP (base)
+      // 8=Index tip, 12=Middle tip, 16=Ring tip, 20=Pinky tip
+      const wrist = landmarks[0];
+      const palmBase = landmarks[9];
+      
+      // Compute 3D distance between two landmarks
+      const getDist = (p1, p2) => Math.sqrt((p1.x - p2.x)**2 + (p1.y - p2.y)**2 + (p1.z - p2.z)**2);
+      
+      const palmSize = getDist(wrist, palmBase);
+      if (palmSize === 0) return 1.5; // fallback
+      
+      const tips = [8, 12, 16, 20];
+      let totalDist = 0;
+      tips.forEach(tipIdx => {
+        totalDist += getDist(wrist, landmarks[tipIdx]);
+      });
+      
+      const avgDist = totalDist / tips.length;
+      // Normalize against hand size.
+      // Typical open hand: ratio ~2.5 - 3.0
+      // Typical closed fist: ratio ~1.0 - 1.3
+      return avgDist / palmSize;
+    }
+
+    function onResults(results) {
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        let totalTension = 0;
+        
+        for (const landmarks of results.multiHandLandmarks) {
+          totalTension += calculateTension(landmarks);
+        }
+        
+        let avgTension = totalTension / results.multiHandLandmarks.length;
+        
+        // Map tension ratio (approx 1.2 to 2.8) to particle scale (0.5 to 2.5)
+        // Adjust these mapping bounds based on testing
+        let mappedScale = THREE.MathUtils.mapLinear(avgTension, 1.2, 2.8, 0.4, 2.5);
+        targetScale = THREE.MathUtils.clamp(mappedScale, 0.3, 3.0);
+        
+        fallbackScaleTimer = 0;
+        statusEl.textContent = 'Active: Tracking hand gestures';
+        statusEl.style.color = '#00ff88';
+      } else {
+        // No hands detected
+        fallbackScaleTimer++;
+        if (fallbackScaleTimer > 60) { // Approx 1 second drop
+          targetScale = CONFIG.defaultScale;
+          statusEl.textContent = 'Idle: Show hands to webcam';
+          statusEl.style.color = '#999';
+        }
+      }
+    }
+
+    try {
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+      });
+
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+      hands.onResults(onResults);
+
+      const cameraAI = new Camera(videoElement, {
+        onFrame: async () => {
+          await hands.send({image: videoElement});
+        },
+        width: 640,
+        height: 480
+      });
+
+      cameraAI.start()
+        .then(() => {
+          statusEl.textContent = 'Camera started. Show hands!';
+        })
+        .catch((err) => {
+          console.error("Camera error:", err);
+          statusEl.textContent = 'Error: Camera access denied/failed.';
+          statusEl.style.color = '#ff3366';
+        });
+
+    } catch (err) {
+      console.error("MediaPipe initialization error:", err);
+      statusEl.textContent = 'Error: AI Library failed to load.';
+    }
+
+    // --- 7. ANIMATION LOOP ---
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const time = clock.getElapsedTime();
+      material.uniforms.uTime.value = time;
+
+      // 1. Lerp Particle Positions towards active shape targets
+      const currentPos = particleSystem.geometry.attributes.position.array;
+      for (let i = 0; i < currentPos.length; i++) {
+        currentPos[i] += (targetPositions[i] - currentPos[i]) * CONFIG.lerpFactor;
+      }
+      particleSystem.geometry.attributes.position.needsUpdate = true;
+
+      // 2. Apply Reactive Scaling based on Hand Tension
+      particleSystem.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), CONFIG.scaleLerpFactor);
+      
+      // 3. Optional: Add subtle pulse based on scale if desired
+      // You can inject logic here to modify scale slightly based on time if Idle
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
